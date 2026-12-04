@@ -12,6 +12,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.id();
             table.big_integer("country_id");
             table.soft_deletes();
+            // Not in the PHP fixture: a soft-delete column under another name.
+            table.timestamp("removed_at").nullable();
         })
         .await?;
     tx.schema()
@@ -27,6 +29,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.big_integer("post_id").nullable();
             table.big_integer("custom_post_id").nullable();
             table.big_integer("parent_id").nullable();
+            // Not in the PHP fixture: the default column that refers to another comment.
+            table.big_integer("comment_id").nullable();
         })
         .await?;
     tx.schema()

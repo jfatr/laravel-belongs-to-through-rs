@@ -6,10 +6,10 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use laravel::db::{self, Builder, Condition, IntoCondition, Value, col};
-use laravel::model::Model;
+use laravel::model::{Model, ModelList};
 use laravel::str::Str;
 
-use crate::key::{Key, Kind, key_of, pairs};
+use crate::key::{Key, Kind, RELATED_KEY, key_of, pairs};
 use crate::through::Through;
 
 /// The most parent keys that one eager-loading query binds, as laravel-rust's own eager loads.
@@ -31,9 +31,20 @@ type Constraint<N> = Arc<dyn Fn(Builder<N>) -> Builder<N> + Send + Sync>;
 /// to the parent: one [`Through`], or an array of them.
 ///
 /// An empty array doesn't compile, as the PHP package requires at least one intermediate model.
-pub trait IntoPath {
+/// The trait is sealed: only the crate's own implementations exist, so a path is never empty.
+pub trait IntoPath: sealed::Sealed {
     /// The intermediate models, in order.
     fn into_path(self) -> Vec<Through>;
+}
+
+mod sealed {
+    use crate::through::Through;
+
+    pub trait Sealed {}
+
+    impl Sealed for Through {}
+
+    impl<const LENGTH: usize> Sealed for [Through; LENGTH] {}
 }
 
 impl IntoPath for Through {
@@ -102,19 +113,11 @@ pub fn belongs_to_through<P: Model, N: Model>(
 impl<P: Model, N: Model> BelongsToThrough<P, N> {
     /// Returns the relation from `P` to `N` through `path`, like [`belongs_to_through`].
     pub fn new(related: fn() -> Builder<N>, path: impl IntoPath) -> Self {
-        let throughs = path.into_path();
-        let foreign_keys = throughs
-            .iter()
-            .filter_map(|through| {
-                let column = through.foreign_key.clone()?;
-                Some((through.table.to_owned(), column))
-            })
-            .collect();
         Self {
             related,
-            throughs,
+            throughs: path.into_path(),
             prefix: String::new(),
-            foreign_keys,
+            foreign_keys: HashMap::new(),
             local_keys: HashMap::new(),
             trashed: Vec::new(),
             constraints: Vec::new(),
@@ -127,7 +130,7 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     ///
     /// The column lives on the model after `M` in the path: the parent when `M` is the last
     /// intermediate model. As in the PHP package, the lookup goes by table, so it also applies to
-    /// an aliased model of the same table, and it replaces a column that [`Through::foreign_key`]
+    /// an aliased model of the same table, and it wins over a column that [`Through::foreign_key`]
     /// gave.
     pub fn foreign_key_lookup<M: Model>(mut self, column: impl Into<String>) -> Self {
         self.foreign_keys
@@ -166,6 +169,11 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     ///
     /// The query joins the intermediate tables, so a clause may filter by their columns too, such
     /// as `col("users.active").eq(true)`.
+    ///
+    /// When the parent's table takes part in the related query, as in a relation of a comment to
+    /// its grandparent comment, [`exists`](Self::exists) reads the related query as a derived
+    /// table, so a limit, offset or order of a constraint applies to all the related rows there,
+    /// not to each parent's.
     pub fn constrain(
         mut self,
         clauses: impl Fn(Builder<N>) -> Builder<N> + Send + Sync + 'static,
@@ -203,7 +211,8 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     /// Returns the query of the model that `parent` belongs to, with the intermediate tables
     /// joined, to add clauses to before running it, as calling the PHP package's relation method.
     ///
-    /// A parent whose foreign key is NULL gets a query that matches no row.
+    /// A parent whose foreign key is NULL gets a query whose local key `is null`, as the PHP
+    /// package's `where(local, '=', null)`.
     ///
     /// # Errors
     ///
@@ -212,9 +221,10 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     pub fn query(&self, parent: &P) -> laravel::Result<Builder<N>> {
         let value = self.parent_value(parent)?;
         let query = self.related_query();
+        let local_key = col(self.qualified_first_local_key_name());
         Ok(match key_of(&value, &self.first_foreign_key_name())? {
-            Some(_) => query.filter(col(self.qualified_first_local_key_name()).eq(value)),
-            None => query.filter(db::expr(1).eq(0)),
+            Some(_) => query.filter(local_key.eq(value)),
+            None => query.filter(local_key.is_null()),
         })
     }
 
@@ -226,10 +236,6 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     /// Returns an error when [`query`](Self::query) does, the query fails, or a row can't be read
     /// into the model.
     pub async fn get(&self, parent: &P) -> laravel::Result<Option<N>> {
-        let value = self.parent_value(parent)?;
-        if key_of(&value, &self.first_foreign_key_name())?.is_none() {
-            return Ok(None);
-        }
         self.query(parent)?.first().await
     }
 
@@ -294,27 +300,25 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     async fn fetch(
         &self,
         query: Builder<N>,
-        values: Vec<Value<'static>>,
+        values: Vec<Value<'_>>,
         kind: Kind,
     ) -> laravel::Result<(HashMap<Key, N::Key>, HashMap<N::Key, N>)> {
         let local_key = self.qualified_first_local_key_name();
         let mut dictionary = HashMap::new();
         let mut models = HashMap::new();
         for chunk in values.chunks(CHUNK) {
-            let query = query.clone().filter(col(&local_key).is_in(chunk.to_vec()));
-            let keys = query
-                .clone()
-                .select_column(col(&local_key))
-                .add_select([N::META.key.expr()]);
+            let query = query.clone().filter(col(&local_key).is_in(chunk.iter()));
+            let related_key = col(format!("{}.{}", N::META.table, N::META.key.name()));
+            let keys =
+                Self::keyed(query.clone(), &local_key).add_select([related_key.alias(RELATED_KEY)]);
             for (through, related) in pairs::<N>(keys, kind).await? {
                 if let Some(through) = through {
                     // The last row wins, as in the PHP package's dictionary.
                     dictionary.insert(through, related);
                 }
             }
-            for model in query.get().await? {
-                models.insert(N::META.key.get(&model).clone(), model);
-            }
+            let fetched = query.get().await?;
+            models.extend(fetched.keys().into_iter().zip(fetched));
         }
         Ok((dictionary, models))
     }
@@ -324,7 +328,10 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     ///
     /// Negate it with `!` for `doesntHave`. When the parent's table takes part in the related
     /// query too, as in a relation of a comment to its grandparent comment, the related query
-    /// runs as a derived table, so its own table doesn't hide the parent's.
+    /// runs as a derived table, so its own table doesn't hide the parent's. A limit or offset in
+    /// the [constraints](Self::constrain) then applies to the whole derived table, not to each
+    /// parent: laravel-rust can't alias the model query's own table, which a correlated subquery
+    /// would need.
     ///
     /// # Errors
     ///
@@ -359,12 +366,19 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
             return Ok(db::exists(query.filter(local_key.eq(parent_column))));
         }
 
-        let keys = query
-            .select_column(local_key.clone())
-            .select([local_key.alias(THROUGH_KEY)]);
+        let keys = Self::keyed(query, &self.qualified_first_local_key_name());
         let derived = db::table(db::sub(keys, DERIVED))
             .filter(col(format!("{DERIVED}.{THROUGH_KEY}")).eq(parent_column));
         Ok(db::exists(derived))
+    }
+
+    /// `query` selecting the related model's columns and `local_key` as [`THROUGH_KEY`], as the
+    /// PHP package's `select(related.*, local as laravel_through_key)`. It keeps the related
+    /// columns, so a `distinct` or an order of the query still finds its columns in the select.
+    fn keyed(query: Builder<N>, local_key: &str) -> Builder {
+        query
+            .select_column(col(format!("{}.*", N::META.table)))
+            .add_select([col(local_key).alias(THROUGH_KEY)])
     }
 
     /// The related model's query with the intermediate tables joined, the soft-deleted
@@ -391,11 +405,20 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
 
     /// The column that refers to `node`, on the model after it, as the PHP package's
     /// `getForeignKeyName`.
+    ///
+    /// A [`foreign_key_lookup`](Self::foreign_key_lookup) of the node's table wins, then the
+    /// node's own [`Through::foreign_key`], then the default.
     fn foreign_key_name(&self, node: Node<'_>) -> String {
         let table = node.table::<N>();
-        match self.foreign_keys.get(table) {
-            Some(column) => column.clone(),
-            None => format!("{}_id", table.singular()),
+        if let Some(column) = self.foreign_keys.get(table) {
+            return column.clone();
+        }
+        match node {
+            Node::Through(Through {
+                foreign_key: Some(column),
+                ..
+            }) => column.clone(),
+            _ => format!("{}_id", table.singular()),
         }
     }
 
@@ -427,9 +450,9 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
     }
 
     /// The value of the parent's [first foreign key](Self::first_foreign_key_name).
-    fn parent_value(&self, parent: &P) -> laravel::Result<Value<'static>> {
+    fn parent_value<'p>(&self, parent: &'p P) -> laravel::Result<Value<'p>> {
         let field = Self::parent_field(&self.first_foreign_key_name())?;
-        Ok((field.value)(parent).into_owned())
+        Ok((field.value)(parent))
     }
 }
 

@@ -61,14 +61,46 @@ pub async fn lazy_loading_with_alias() -> laravel::Result<()> {
     Ok(())
 }
 
-/// A NULL foreign key has no related model, without an error or a query.
+/// A NULL foreign key reads the rows whose local key is NULL, as the PHP package's
+/// `where(local, '=', null)`: none for a primary key.
 pub async fn lazy_loading_with_null_foreign_key() -> laravel::Result<()> {
     let comment = comment(34).await?;
     let queries = record_queries();
     assert!(Comment::country().get(&comment).await?.is_none());
-    assert_eq!(take(&queries), Vec::<String>::new());
+    assert_eq!(take(&queries).len(), 1);
     let query = Comment::country().query(&comment)?;
     assert!(query.first().await?.is_none());
+    Ok(())
+}
+
+/// A NULL foreign key on a nullable custom local key finds the rows whose local key is NULL too.
+pub async fn nullable_local_key() -> laravel::Result<()> {
+    let relation = belongs_to_through::<Comment, User>(User::query, through::<Post>())
+        .local_key_lookup::<Post>("custom_user_id");
+    let comment = comment(34).await?;
+    assert_eq!(relation.query(&comment)?.count().await?, 3);
+    assert!(relation.get(&comment).await?.is_some());
+    Ok(())
+}
+
+/// A `distinct` query ordered by a related column that isn't the key, in eager loading and in a
+/// self-relation existence check.
+pub async fn distinct_ordered_queries() -> laravel::Result<()> {
+    let comments = comments().await?;
+    let users = Comment::user()
+        .eager_load_with(&comments, |query| {
+            query.distinct().order_by(User::country_id)
+        })
+        .await?;
+    assert_eq!(
+        id_of(&users, |user| user.id),
+        [Some(11), Some(12), Some(13), None, None]
+    );
+
+    let relation =
+        Comment::grandparent().constrain(|query| query.distinct().order_by(Comment::post_id));
+    let has = Comment::query().filter(relation.exists()?).get().await?;
+    assert_eq!(comment_ids(&has), [35]);
     Ok(())
 }
 
@@ -297,14 +329,15 @@ pub async fn with_trashed_intermediate_and_where_has() -> laravel::Result<()> {
     Ok(())
 }
 
-/// A soft-delete column under another name, and one on an aliased model.
+/// A soft-delete column under another name, on an aliased model: user 12 is removed, user 13's
+/// `deleted_at` isn't the marked column.
 pub async fn soft_deletes_column_and_alias() -> laravel::Result<()> {
     let relation = belongs_to_through::<Comment, Country>(
         Country::query,
         [
             through::<User>()
                 .alias("authors")
-                .soft_deletes_column("deleted_at"),
+                .soft_deletes_column("removed_at"),
             through::<Post>(),
         ],
     );
@@ -312,12 +345,35 @@ pub async fn soft_deletes_column_and_alias() -> laravel::Result<()> {
         relation.through_parents()[0]
             .qualified_deleted_at_column()
             .as_deref(),
-        Some("authors.deleted_at")
+        Some("authors.removed_at")
     );
-    assert!(relation.get(&comment(33).await?).await?.is_none());
-    let trashed = relation.with_trashed(["authors.deleted_at"]);
-    let country = trashed.get(&comment(33).await?).await?;
+    assert!(relation.get(&comment(32).await?).await?.is_none());
+    let country = relation.get(&comment(33).await?).await?;
     assert_eq!(country.map(|country| country.id), Some(3));
+    let trashed = relation.with_trashed(["authors.removed_at"]);
+    let country = trashed.get(&comment(32).await?).await?;
+    assert_eq!(country.map(|country| country.id), Some(2));
+    Ok(())
+}
+
+/// An inline foreign key on an aliased model names the column that refers to that model only: the
+/// parent's `parent_id` refers to the middle comment, whose default `comment_id` refers to the
+/// related comment.
+pub async fn inline_foreign_key_on_alias() -> laravel::Result<()> {
+    let relation = belongs_to_through::<Comment, Comment>(
+        Comment::query,
+        through::<Comment>()
+            .alias("middle")
+            .foreign_key("parent_id"),
+    );
+    assert_eq!(relation.first_foreign_key_name(), "parent_id");
+    let related = relation.get(&comment(34).await?).await?;
+    assert_eq!(related.map(|comment| comment.id), Some(31));
+    let comments = comments().await?;
+    assert_eq!(
+        id_of(&relation.eager_load(&comments).await?, |comment| comment.id),
+        [None, None, None, Some(31), None]
+    );
     Ok(())
 }
 

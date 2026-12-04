@@ -6,7 +6,7 @@
 
 use std::fmt::Display;
 
-use laravel::db::{Builder, Decode, Value};
+use laravel::db::{AnyRow, Builder, Decode, FromRow, Value};
 use laravel::model::Model;
 
 /// A foreign key's value, comparable across integer widths and signs.
@@ -53,8 +53,12 @@ pub(crate) fn key_of(value: &Value<'_>, column: &str) -> laravel::Result<Option<
     })
 }
 
-/// Runs `query`, which selects a through key and then the related model's key, and returns its
-/// rows with the through key read as `kind`.
+/// The column alias of the related model's key in the eager-loading query.
+pub(crate) const RELATED_KEY: &str = "laravel_related_key";
+
+/// Runs `query`, which selects the through key as [`THROUGH_KEY`](crate::THROUGH_KEY) and the
+/// related model's key as [`RELATED_KEY`] among other columns, and returns its rows with the
+/// through key read as `kind`.
 pub(crate) async fn pairs<N: Model>(
     query: Builder,
     kind: Kind,
@@ -76,9 +80,22 @@ async fn read<T: Decode + Send + 'static, N: Model>(
     query: Builder,
     key: impl Fn(T) -> Key,
 ) -> laravel::Result<Vec<(Option<Key>, N::Key)>> {
-    let rows = query.get::<(Option<T>, N::Key)>().await?;
+    let rows = query.get::<Pair<T, N::Key>>().await?;
     Ok(rows
         .into_iter()
-        .map(|(through, related)| (through.map(&key), related))
+        .map(|Pair(through, related)| (through.map(&key), related))
         .collect())
+}
+
+/// A through key and a related key, read by their column aliases, so the row may hold the related
+/// model's other columns too.
+struct Pair<T, K>(Option<T>, K);
+
+impl<T: Decode, K: Decode> FromRow for Pair<T, K> {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(Self(
+            row.try_get(crate::THROUGH_KEY)?,
+            row.try_get(RELATED_KEY)?,
+        ))
+    }
 }

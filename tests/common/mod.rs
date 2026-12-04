@@ -132,18 +132,19 @@ fn ids(ids: &[i64]) -> Vec<Values> {
 pub async fn seed() -> laravel::Result<()> {
     insert("countries", ids(&[1, 2, 3])).await?;
 
-    let user = |id: i64, country: i64, deleted_at: Option<Timestamp>| {
+    let user = |id: i64, country: i64, deleted_at: Option<Timestamp>, removed_at| {
         Values::new()
             .set("id", id)
             .set("country_id", country)
             .set("deleted_at", deleted_at)
+            .set("removed_at", removed_at)
     };
     insert(
         "users",
         vec![
-            user(11, 1, None),
-            user(12, 2, None),
-            user(13, 3, Some(Timestamp::now())),
+            user(11, 1, None, None),
+            user(12, 2, None, Some(Timestamp::now())),
+            user(13, 3, Some(Timestamp::now()), None),
         ],
     )
     .await?;
@@ -171,6 +172,7 @@ pub async fn seed() -> laravel::Result<()> {
             .set("post_id", post)
             .set("custom_post_id", custom)
             .set("parent_id", parent)
+            .set("comment_id", (id == 33).then_some(31_i64))
     };
     insert(
         "comments",
@@ -243,6 +245,9 @@ macro_rules! scenario_tests {
             lazy_loading_with_soft_deletes,
             lazy_loading_with_alias,
             lazy_loading_with_null_foreign_key,
+            nullable_local_key,
+            inline_foreign_key_on_alias,
+            distinct_ordered_queries,
             eager_loading,
             eager_loading_with_prefix,
             eager_loading_with_alias,

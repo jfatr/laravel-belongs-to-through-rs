@@ -6,8 +6,8 @@ use laravel::model::Model;
 /// [`through`] builds.
 ///
 /// It records the model's table and key from [`Model::META`], and optionally a table alias, the
-/// foreign key that refers to the model's predecessor, and the column that marks its soft-deleted
-/// rows.
+/// column that refers to this model on the next model in the path, and the column that marks its
+/// soft-deleted rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Through {
     pub(crate) model: &'static str,
@@ -55,14 +55,18 @@ impl Through {
         self
     }
 
-    /// Names the column that refers to this model's predecessor, as the PHP package's
+    /// Names the column that refers to this model, as the PHP package's
     /// `[User::class, 'custom_user_id']`.
     ///
-    /// The predecessor is the model before this one in the path from the related model to the
-    /// parent: the related model for the first intermediate model. The column lives on this
-    /// model's table. Without it, the column is the predecessor's singular table name followed by
-    /// `_id`, such as `country_id`, unless
-    /// [`foreign_key_lookup`](crate::BelongsToThrough::foreign_key_lookup) names one.
+    /// The column lives on the next model in the path from the related model to the parent: the
+    /// parent itself for the last intermediate model. Without it, the column is this model's
+    /// singular table name followed by `_id`, such as `user_id`.
+    /// [`foreign_key_lookup`](crate::BelongsToThrough::foreign_key_lookup) for the same table wins
+    /// over it.
+    ///
+    /// The column applies to this model only, also when it is aliased, and not to another model of
+    /// the same table in the path. The PHP package keys it by `table as alias` and looks it up by
+    /// table, so it ignores the column of an aliased model.
     #[must_use]
     pub fn foreign_key(mut self, column: impl Into<String>) -> Self {
         self.foreign_key = Some(column.into());

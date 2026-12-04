@@ -90,6 +90,23 @@ async fn joins_from_the_related_model_to_the_parent() -> laravel::Result<()> {
         sql.contains("join `comments` as `alias` on `alias`.`parent_id` = `comments`.`id`"),
         "{sql}"
     );
+
+    // An inline foreign key names the column that refers to its own model only, also when it is
+    // aliased: here the parent's column, while the related comments keep the default.
+    let inline: BelongsToThrough<Comment, Comment> = belongs_to_through(
+        Comment::query,
+        through::<Comment>().alias("alias").foreign_key("parent_id"),
+    );
+    assert_eq!(inline.first_foreign_key_name(), "parent_id");
+    let sql = inline
+        .query(&comment(35).await?)?
+        .to_sql()?
+        .text()
+        .to_owned();
+    assert!(
+        sql.contains("join `comments` as `alias` on `alias`.`comment_id` = `comments`.`id`"),
+        "{sql}"
+    );
     Ok(())
 }
 

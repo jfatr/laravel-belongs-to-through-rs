@@ -70,7 +70,8 @@ By default, each model refers to its predecessor through the predecessor's singu
 (`users.country_id`, `posts.user_id`, `comments.post_id`). Name another column with
 `Through::foreign_key` (the PHP package's `[User::class, 'custom_user_id']`) or with
 `foreign_key_lookup` (its `foreignKeyLookup`). Both name the column that refers to the given model, on
-the model after it:
+the model after it. `foreign_key_lookup` goes by table and wins; `Through::foreign_key` applies to its
+own model only:
 
 ```rust,ignore
 belongs_to_through(
@@ -142,7 +143,8 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
 ```
 
 - `eager_load` collects the parents' distinct foreign keys and runs two queries per 1000 of them,
-  `posts.id in (...)`: one reads the pairs of through key and related key, the other the related
+  `posts.id in (...)`: one reads the related rows with the through key and related key added (as the
+  PHP package's `countries.*, posts.id as laravel_through_key`), the other the related
   models through the model query (so its select, connection and eager loads apply). Each parent then
   gets a clone of its related model. The PHP package reads both in one query, with
   `laravel_through_key` added to the related select, which laravel-rust's model queries don't allow.
@@ -150,7 +152,8 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
   also takes part in the related query, as in `grandparent`, the related query runs as a derived table
   (`laravel_reserved_0`), so its table doesn't hide the parent's.
 - Foreign keys match across integer widths and signs, and as text, UUIDs or ULIDs. A NULL foreign key
-  has no related model, without running a query.
+  reads the rows whose local key `is null`, as the PHP package's `where(local, '=', null)`; eager
+  loading binds only the non-NULL keys.
 
 ## Compared with belongs-to-through (PHP)
 
@@ -163,17 +166,19 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
 | Eager loading (`with`, `load`) | ✓ | ✓ `eager_load(&comments)` → `Vec<Option<Country>>`, not through `with`/`load` |
 | Eager-loading constraints (`with(['country' => fn ...])`) | ✓ | ✓ `eager_load_with` |
 | Existence (`has`, `doesntHave`, `whereHas`) | ✓ | ✓ `exists()?`, `!exists()?`, `exists_where(..)?` as conditions, not through `has` |
-| Existence of a relation to the parent's own table | compares the inner table with itself | ✓ through a derived table |
+| Existence of a relation to the parent's own table | compares the inner table with itself | ✓ through a derived table; a `limit`/`offset` in `constrain` applies to all related rows there, not per parent |
 | Custom foreign keys (`[Model, 'fk']`, `foreignKeyLookup`) | ✓ | ✓ `Through::foreign_key`, `foreign_key_lookup::<M>` |
 | Custom local keys (`localKeyLookup`) | ✓ | ✓ `local_key_lookup::<M>` |
 | Foreign key prefix (`$prefix`) | ✓ | ✓ `prefix` |
 | Table aliases (`Model::class.' as alias'`, `HasTableAlias`) | ✓ | ✓ `Through::alias` |
+| Inline foreign key on an aliased model (`['Comment as alias', 'parent_id']`) | ignored (keyed by `table as alias`, looked up by table) | applies to that model only; `foreign_key_lookup` still goes by table |
 | Soft-deleted intermediate models left out | ✓ (from `SoftDeletes`) | ✓ when the path marks them: `Through::soft_deletes` |
 | `withTrashed('users.deleted_at')` | ✓ | ✓ `with_trashed(["users.deleted_at"])` |
 | `withTrashed()` on the related model | ✓ | — (laravel-rust models have no soft-delete scope: the related model is always read) |
 | `withDefault()` | ✓ | — (`get` returns `Option`; use `unwrap_or_else`) |
 | `getThroughParents`, `getFirstForeignKeyName`, `getQualifiedFirstLocalKeyName` | ✓ | ✓ `through_parents`, `first_foreign_key_name`, `qualified_first_local_key_name` |
 | Eager loading in one query | ✓ (`laravel_through_key` select) | two queries per 1000 parent keys |
+| Key query of eager loading and self-relation `exists` | `related.*, local as laravel_through_key` | the same projection, so a `group_by` in the constraints that doesn't cover the related columns fails, and a related column named `laravel_through_key` collides, as in PHP; eager loading reads the related rows twice (once for the keys, once as models) |
 | `withCount`, `withSum`, ... | through Laravel | — (laravel-rust's aggregates only take `#[model]` relations) |
 | IDE helper hook (`barryvdh/laravel-ide-helper`) | ✓ | — (not needed in Rust) |
 | A missing parent foreign key column | SQL error | `laravel::Error` before any query |
