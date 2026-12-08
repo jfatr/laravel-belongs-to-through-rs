@@ -55,7 +55,7 @@
 //! The first argument is the related model's `query` function, which `#[model]` generates, as the
 //! PHP package's `Country::class`.
 //!
-//! laravel-rust 0.2 keeps its relation registry (`with`, `has`, `load`) to the relations that
+//! laravel-rust 0.3 keeps its relation registry (`with`, `has`, `load`) to the relations that
 //! `#[model]` generates, so this relation loads through its own methods:
 //! [`get`](BelongsToThrough::get), [`eager_load`](BelongsToThrough::eager_load) and
 //! [`exists`](BelongsToThrough::exists).
