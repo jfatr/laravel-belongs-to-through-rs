@@ -11,7 +11,7 @@ deeper.
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
-laravel-belongs-to-through = { git = "https://github.com/jfatr/laravel-belongs-to-through-rs" }
+laravel-belongs-to-through-rs = { git = "https://github.com/jfatr/laravel-belongs-to-through-rs" }
 ```
 
 Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so it
