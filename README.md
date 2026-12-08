@@ -10,12 +10,12 @@ deeper.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
 laravel-belongs-to-through = { git = "https://github.com/jfatr/laravel-belongs-to-through-rs" }
 ```
 
-Requires Rust 1.99 and laravel-rust 0.2. The dependency on laravel-rust is a caret requirement, so it
-combines with any 0.2.x application. The crate's `database-sqlite` (default), `database-postgres` and
+Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so it
+combines with any 0.3.x application. The crate's `database-sqlite` (default), `database-postgres` and
 `database-mysql` features only matter when it is built on its own; an application already picks its
 driver on its own `laravel` dependency.
 
@@ -61,7 +61,7 @@ let in_spain = Comment::query()
     .await?;
 ```
 
-laravel-rust 0.2 keeps `with`, `has` and `load` to the relations that `#[model]` generates, so the
+laravel-rust 0.3 keeps `with`, `has` and `load` to the relations that `#[model]` generates, so the
 relation loads through its own methods (`get`, `eager_load`, `exists`) rather than through those.
 
 ### Custom foreign keys

@@ -6,7 +6,7 @@
 
 use std::fmt::Display;
 
-use laravel::db::{AnyRow, Builder, Decode, FromRow, Value};
+use laravel::db::{Builder, Decode, FromRow, Row, Value};
 use laravel::model::Model;
 
 /// A foreign key's value, comparable across integer widths and signs.
@@ -92,7 +92,7 @@ async fn read<T: Decode + Send + 'static, N: Model>(
 struct Pair<T, K>(Option<T>, K);
 
 impl<T: Decode, K: Decode> FromRow for Pair<T, K> {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(Self(
             row.try_get(crate::THROUGH_KEY)?,
             row.try_get(RELATED_KEY)?,
