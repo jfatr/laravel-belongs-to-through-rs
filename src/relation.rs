@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use laravel::db::{self, Builder, Condition, IntoCondition, Value, col};
-use laravel::model::{Model, ModelList};
+use laravel::model::Model;
 use laravel::str::Str;
 
 use crate::key::{Key, Kind, RELATED_KEY, key_of, pairs};
@@ -263,13 +263,17 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
         parents: &[P],
         clauses: impl FnOnce(Builder<N>) -> Builder<N>,
     ) -> laravel::Result<Vec<Option<N>>> {
+        if parents.is_empty() {
+            return Ok(Vec::new());
+        }
         let foreign_key = self.first_foreign_key_name();
+        let field = Self::parent_field(&foreign_key)?;
         let mut keys = Vec::with_capacity(parents.len());
         let mut values = Vec::new();
         let mut seen = HashSet::new();
         let mut kind = None;
         for parent in parents {
-            let value = self.parent_value(parent)?;
+            let value = (field.value)(parent);
             let key = key_of(&value, &foreign_key)?.map(|(key, key_kind)| {
                 kind.get_or_insert(key_kind);
                 if seen.insert(key.clone()) {
@@ -318,7 +322,11 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
                 }
             }
             let fetched = query.get().await?;
-            models.extend(fetched.keys().into_iter().zip(fetched));
+            models.extend(
+                fetched
+                    .into_iter()
+                    .map(|model| (N::META.key.get(&model).clone(), model)),
+            );
         }
         Ok((dictionary, models))
     }
