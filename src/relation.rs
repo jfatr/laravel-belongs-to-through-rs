@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use laravel::db::{self, Builder, Condition, IntoCondition, Value, col};
-use laravel::model::Model;
+use laravel::model::{Model, ModelList};
 use laravel::str::Str;
 
 use crate::key::{Key, Kind, RELATED_KEY, key_of, pairs};
@@ -322,11 +322,7 @@ impl<P: Model, N: Model> BelongsToThrough<P, N> {
                 }
             }
             let fetched = query.get().await?;
-            models.extend(
-                fetched
-                    .into_iter()
-                    .map(|model| (N::META.key.get(&model).clone(), model)),
-            );
+            models.extend(fetched.keys().into_iter().zip(fetched));
         }
         Ok((dictionary, models))
     }
