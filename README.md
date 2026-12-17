@@ -10,14 +10,15 @@ deeper.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
-laravel-belongs-to-through-rs = { git = "https://github.com/jfatr/laravel-belongs-to-through-rs" }
+laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
+laravel-belongs-to-through-rs = "0.3"
 ```
 
-Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so it
-combines with any 0.3.x application. The crate's `database-sqlite` (default), `database-postgres` and
-`database-mysql` features only matter when it is built on its own; an application already picks its
-driver on its own `laravel` dependency.
+Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so it
+combines with any 0.4.x application; applications on laravel-rust 0.3 stay on version 0.2 of this
+crate. The crate's `database-sqlite` (default), `database-postgres` and `database-mysql` features only
+matter when it is built on its own; an application already picks its driver on its own `laravel`
+dependency.
 
 ## Example
 
@@ -61,8 +62,9 @@ let in_spain = Comment::query()
     .await?;
 ```
 
-laravel-rust 0.3 keeps `with`, `has` and `load` to the relations that `#[model]` generates, so the
-relation loads through its own methods (`get`, `eager_load`, `exists`) rather than through those.
+laravel-rust keeps `with`, `with_where`, `has`, `load` and `load_where` to the relations that `#[model]`
+generates, so the relation loads through its own methods (`get`, `eager_load`, `eager_load_with`,
+`exists`) rather than through those.
 
 ### Custom foreign keys
 
@@ -177,6 +179,7 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
 | `withTrashed()` on the related model | ✓ | — (laravel-rust models have no soft-delete scope: the related model is always read) |
 | `withDefault()` | ✓ | — (`get` returns `Option`; use `unwrap_or_else`) |
 | `getThroughParents`, `getFirstForeignKeyName`, `getQualifiedFirstLocalKeyName` | ✓ | ✓ `through_parents`, `first_foreign_key_name`, `qualified_first_local_key_name` |
+| Connection of the related query | the related model's, or the parent's when the related model names none | the related model's query (`Country::query`), whichever connection the parents were read from: laravel-rust only exposes a model's connection through a `#[doc(hidden)]` item |
 | Eager loading in one query | ✓ (`laravel_through_key` select) | two queries per 1000 parent keys |
 | Key query of eager loading and self-relation `exists` | `related.*, local as laravel_through_key` | the same projection, so a `group_by` in the constraints that doesn't cover the related columns fails, and a related column named `laravel_through_key` collides, as in PHP; eager loading reads the related rows twice (once for the keys, once as models) |
 | `withCount`, `withSum`, ... | through Laravel | — (laravel-rust's aggregates only take `#[model]` relations) |

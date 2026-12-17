@@ -401,3 +401,35 @@ pub async fn custom_local_keys() -> laravel::Result<()> {
     assert_eq!(has, [51, 52]);
     Ok(())
 }
+
+/// Not in the PHP package: a ULID foreign key and a UUID related key, which laravel-rust 0.4 binds
+/// and stores in lowercase, match their rows lazily, eagerly and in `exists`.
+pub async fn uuid_and_ulid_keys() -> laravel::Result<()> {
+    let tasks = Task::query().order_by(Task::id).get().await?;
+    let teams = Task::team().eager_load(&tasks).await?;
+    let teams: Vec<Option<Uuid>> = teams
+        .iter()
+        .map(|team| team.as_ref().map(|team| team.id))
+        .collect();
+    assert_eq!(teams, [Some(team_id()), None, None, Some(team_id())]);
+    assert_eq!(
+        Task::team().get(&tasks[0]).await?.map(|team| team.id),
+        Some(team_id())
+    );
+    assert!(Task::team().get(&tasks[1]).await?.is_none());
+
+    let has = Task::query()
+        .filter(Task::team().exists()?)
+        .order_by(Task::id)
+        .pluck(Task::id)
+        .await?;
+    assert_eq!(has, [71, 74]);
+    let member: String = laravel::db::table("members")
+        .order_by("id")
+        .value("id")
+        .await?
+        .unwrap();
+    assert_eq!(member, member_ids()[0].to_string());
+    assert_eq!(member, member.to_lowercase());
+    Ok(())
+}

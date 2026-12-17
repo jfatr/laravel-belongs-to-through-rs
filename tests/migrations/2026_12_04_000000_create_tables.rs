@@ -49,5 +49,23 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.big_integer("vendor_customer_id");
             table.big_integer("customer_address_id");
         })
+        .await?;
+    // Not in the PHP fixture: UUID and ULID keys, `Task` → `Member` → `Team`.
+    tx.schema()
+        .create("teams", |table| {
+            table.uuid("id").primary();
+        })
+        .await?;
+    tx.schema()
+        .create("members", |table| {
+            table.ulid("id").primary();
+            table.foreign_uuid("team_id");
+        })
+        .await?;
+    tx.schema()
+        .create("tasks", |table| {
+            table.id();
+            table.foreign_ulid("member_id").nullable();
+        })
         .await
 }
