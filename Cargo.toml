@@ -1,6 +1,6 @@
 [package]
 name = "laravel-belongs-to-through-rs"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -15,16 +15,17 @@ name = "laravel_belongs_to_through"
 
 [features]
 default = ["database-sqlite"]
-# laravel-rust refuses its `database` layer without a driver. An application already enables one
-# on its own `laravel` dependency; these features only matter for building this crate on its own.
+# laravel-rust refuses its `database` layer without a driver, so building this crate on its own
+# needs one. Features are additive: the default SQLite driver reaches every application that keeps
+# this crate's default features, so an application on PostgreSQL or MySQL turns them off.
 database-sqlite = ["laravel/database-sqlite"]
 database-postgres = ["laravel/database-postgres"]
 database-mysql = ["laravel/database-mysql"]
 
 [dependencies]
-# Caret requirement on purpose: an exact pin (`=0.3.x`) can't be combined with applications on
-# another 0.3 patch release.
-laravel = { package = "laravel-rust", version = "0.3", default-features = false }
+# Caret requirement on purpose: an exact pin (`=0.4.x`) can't be combined with applications on
+# another 0.4 patch release.
+laravel = { package = "laravel-rust", version = "0.4", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

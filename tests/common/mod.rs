@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use laravel::Application;
 use laravel::db::{self, Values};
 use laravel::model::model;
+use laravel::str::{Ulid, Uuid};
 use laravel::time::Timestamp;
 use laravel_belongs_to_through::{BelongsToThrough, Through, belongs_to_through, through};
 
@@ -56,6 +57,40 @@ pub struct VendorCustomerAddress {
     pub customer_address_id: i64,
 }
 
+/// Not in the PHP fixture: a team keyed by a UUID.
+#[model]
+pub struct Team {
+    pub id: Uuid,
+}
+
+/// Not in the PHP fixture: a member keyed by a ULID.
+#[model]
+pub struct Member {
+    pub id: Ulid,
+    pub team_id: Uuid,
+}
+
+/// Not in the PHP fixture: a task that refers to its member by a ULID.
+#[model]
+pub struct Task {
+    pub id: i64,
+    pub member_id: Option<Ulid>,
+}
+
+/// The team of the seeded members.
+pub fn team_id() -> Uuid {
+    "6ba7b810-9dad-11d1-80b4-00c04fd430c8".parse().unwrap()
+}
+
+/// The seeded members, the second one in a team that doesn't exist. Parsed from uppercase, which
+/// laravel-rust stores in lowercase.
+pub fn member_ids() -> [Ulid; 2] {
+    [
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap(),
+        "01BX5ZZKBKACTAV9WEVGEMMVRZ".parse().unwrap(),
+    ]
+}
+
 /// The `users` intermediate model, which soft-deletes.
 pub fn users() -> Through {
     through::<User>().soft_deletes()
@@ -89,6 +124,12 @@ impl Comment {
 
     pub fn user() -> BelongsToThrough<Comment, User> {
         belongs_to_through(User::query, through::<Post>())
+    }
+}
+
+impl Task {
+    pub fn team() -> BelongsToThrough<Task, Team> {
+        belongs_to_through(Team::query, through::<Member>())
     }
 }
 
@@ -198,6 +239,30 @@ pub async fn seed() -> laravel::Result<()> {
         "vendor_customer_addresses",
         vec![link(61, 41, 51), link(62, 42, 52)],
     )
+    .await?;
+
+    insert("teams", vec![Values::new().set("id", team_id())]).await?;
+    let [first, second] = member_ids();
+    insert(
+        "members",
+        vec![
+            Values::new().set("id", first).set("team_id", team_id()),
+            Values::new()
+                .set("id", second)
+                .set("team_id", laravel::str::uuid()),
+        ],
+    )
+    .await?;
+    let task = |id: i64, member: Option<Ulid>| Values::new().set("id", id).set("member_id", member);
+    insert(
+        "tasks",
+        vec![
+            task(71, Some(first)),
+            task(72, None),
+            task(73, Some(second)),
+            task(74, Some(first)),
+        ],
+    )
     .await
 }
 
@@ -263,6 +328,7 @@ macro_rules! scenario_tests {
             with_trashed_intermediate_and_where_has,
             soft_deletes_column_and_alias,
             custom_local_keys,
+            uuid_and_ulid_keys,
         );
     };
     ($attributes:tt app = $app:path; $($name:ident),+ $(,)?) => {
