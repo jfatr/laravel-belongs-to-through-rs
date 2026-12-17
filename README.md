@@ -16,9 +16,13 @@ laravel-belongs-to-through-rs = "0.3"
 
 Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so it
 combines with any 0.4.x application; applications on laravel-rust 0.3 stay on version 0.2 of this
-crate. The crate's `database-sqlite` (default), `database-postgres` and `database-mysql` features only
-matter when it is built on its own; an application already picks its driver on its own `laravel`
-dependency.
+crate. Its `database-sqlite` feature is on by default and turns on laravel-rust's SQLite driver in the
+application too, as Cargo features add up. An application on PostgreSQL or MySQL turns it off and picks
+its driver on its own `laravel` dependency:
+
+```toml
+laravel-belongs-to-through-rs = { version = "0.3", default-features = false }
+```
 
 ## Example
 
@@ -179,7 +183,7 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
 | `withTrashed()` on the related model | ✓ | — (laravel-rust models have no soft-delete scope: the related model is always read) |
 | `withDefault()` | ✓ | — (`get` returns `Option`; use `unwrap_or_else`) |
 | `getThroughParents`, `getFirstForeignKeyName`, `getQualifiedFirstLocalKeyName` | ✓ | ✓ `through_parents`, `first_foreign_key_name`, `qualified_first_local_key_name` |
-| Connection of the related query | the related model's, or the parent's when the related model names none | the related model's query (`Country::query`), whichever connection the parents were read from: laravel-rust only exposes a model's connection through a `#[doc(hidden)]` item |
+| Connection of the related query | the parent's connection when the related model names none (`newRelatedInstance`), as laravel-rust's `#[model]` relations do | always the related model's own query (`Country::query`: its `#[model]` connection or the default). A parent model's declared connection isn't applied, and the connection a parent was read from is only reachable through a `#[doc(hidden)]` item |
 | Eager loading in one query | ✓ (`laravel_through_key` select) | two queries per 1000 parent keys |
 | Key query of eager loading and self-relation `exists` | `related.*, local as laravel_through_key` | the same projection, so a `group_by` in the constraints that doesn't cover the related columns fails, and a related column named `laravel_through_key` collides, as in PHP; eager loading reads the related rows twice (once for the keys, once as models) |
 | `withCount`, `withSum`, ... | through Laravel | — (laravel-rust's aggregates only take `#[model]` relations) |
