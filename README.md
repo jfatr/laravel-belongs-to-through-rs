@@ -10,18 +10,18 @@ deeper.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
-laravel-belongs-to-through-rs = "0.3"
+laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
+laravel-belongs-to-through-rs = "0.4"
 ```
 
-Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so it
-combines with any 0.4.x application; applications on laravel-rust 0.3 stay on version 0.2 of this
-crate. Its `database-sqlite` feature is on by default and turns on laravel-rust's SQLite driver in the
-application too, as Cargo features add up. An application on PostgreSQL or MySQL turns it off and picks
-its driver on its own `laravel` dependency:
+Requires Rust 1.99 and laravel-rust 0.5. The dependency on laravel-rust is a caret requirement, so it
+combines with any 0.5.x application; applications on laravel-rust 0.4 stay on version 0.3 of this
+crate, and those on laravel-rust 0.3 on version 0.2. Its `database-sqlite` feature is on by default and
+turns on laravel-rust's SQLite driver in the application too, as Cargo features add up. An application
+on PostgreSQL or MySQL turns it off and picks its driver on its own `laravel` dependency:
 
 ```toml
-laravel-belongs-to-through-rs = { version = "0.3", default-features = false }
+laravel-belongs-to-through-rs = { version = "0.4", default-features = false }
 ```
 
 ## Example
@@ -160,6 +160,12 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
 - Foreign keys match across integer widths and signs, and as text, UUIDs or ULIDs. A NULL foreign key
   reads the rows whose local key `is null`, as the PHP package's `where(local, '=', null)`; eager
   loading binds only the non-NULL keys.
+- A text given to `similar_to` or `cosine_distance` (laravel-rust's `ai` feature) works on `query(..)?`,
+  in `eager_load_with`, in `exists_where` and in `constrain`. laravel-rust embeds it when the query runs,
+  on the databases whose vectors it supports.
+- Every query of the relation is a `select`. laravel-rust 0.5 runs one again when its connection drops,
+  which changes nothing in the database. It doesn't repeat cursors or queries inside a transaction:
+  those return the error.
 
 ## Compared with belongs-to-through (PHP)
 
@@ -194,5 +200,6 @@ where users.deleted_at is null and posts.id = ?   -- the comment's post_id
 
 `scripts/check` runs every check a change must pass: formatting, clippy with `-D warnings`, the
 integration tests (in-memory SQLite), doctests and docs. The PostgreSQL and MySQL tests run the same
-scenarios against a server; see the header of `tests/postgres.rs` and `tests/mysql.rs`. See
+scenarios against a server, with a test that drops the connection during the relation's queries; see
+the header of `tests/postgres.rs` and `tests/mysql.rs`. PostgreSQL needs the pgvector extension. See
 [`AGENTS.md`](AGENTS.md) for the conventions.
