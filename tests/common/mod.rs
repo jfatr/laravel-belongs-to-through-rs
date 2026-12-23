@@ -295,6 +295,7 @@ pub fn comment_ids(comments: &[Comment]) -> Vec<i64> {
     comments.iter().map(|comment| comment.id).collect()
 }
 
+pub mod lost_connection;
 pub mod scenarios;
 
 /// One test per scenario of [`scenarios`], on the application that `app` returns.
@@ -329,6 +330,8 @@ macro_rules! scenario_tests {
             soft_deletes_column_and_alias,
             custom_local_keys,
             uuid_and_ulid_keys,
+            relations_only_read,
+            searches_by_text,
         );
     };
     ($attributes:tt app = $app:path; $($name:ident),+ $(,)?) => {

@@ -78,8 +78,8 @@ async fn joins_from_the_related_model_to_the_parent() -> laravel::Result<()> {
     assert!(users.is_some() && posts.is_some() && users < posts, "{sql}");
     assert!(sql.contains("`users`.`deleted_at` is null"), "{sql}");
     assert!(sql.contains("`posts`.`id` = ?"), "{sql}");
-    // `to_sql` shows the query as built; running it selects `countries`.* before the joined
-    // tables' columns, which is why every scenario reads the country's own `id`.
+    // `to_sql` shows the query as built; running it selects the country's own columns, as
+    // `statements_across_intermediate_tables` shows.
 
     let sql = Comment::grandparent()
         .query(&comment(35).await?)?
@@ -122,5 +122,57 @@ async fn a_missing_foreign_key_field_is_an_error() -> laravel::Result<()> {
     );
     assert!(relation.exists().is_err());
     assert!(relation.eager_load(&comments().await?).await.is_err());
+    Ok(())
+}
+
+/// The statements that cross the intermediate tables, whole, so a laravel-rust release that builds
+/// them differently shows here.
+#[laravel::test(app = sqlite)]
+async fn statements_across_intermediate_tables() -> laravel::Result<()> {
+    let comments = comments().await?;
+    let queries = record_queries();
+    let joined = "inner join `users` on `users`.`country_id` = `countries`.`id` \
+        inner join `posts` on `posts`.`user_id` = `users`.`id` \
+        where `users`.`deleted_at` is null and `posts`.`id`";
+
+    Comment::country().get(&comments[0]).await?;
+    assert_eq!(
+        take(&queries),
+        [format!(
+            "select `countries`.`id` from `countries` {joined} = ? limit 1"
+        )]
+    );
+
+    Comment::country().eager_load(&comments).await?;
+    assert_eq!(
+        take(&queries),
+        [
+            format!(
+                "select `countries`.*, `posts`.`id` as `laravel_through_key`, \
+                 `countries`.`id` as `laravel_related_key` from `countries` {joined} in (?, ?, ?)"
+            ),
+            format!("select `countries`.`id` from `countries` {joined} in (?, ?, ?)"),
+        ]
+    );
+
+    let ids = Comment::query().filter(Comment::country().exists()?);
+    ids.pluck(Comment::id).await?;
+    let ids = Comment::query().filter(Comment::grandparent().exists()?);
+    ids.pluck(Comment::id).await?;
+    let exists: Vec<String> = take(&queries)
+        .iter()
+        .map(|sql| sql[sql.find("exists (").unwrap()..].to_owned())
+        .collect();
+    assert_eq!(
+        exists,
+        [
+            format!("exists (select * from `countries` {joined} = `comments`.`post_id`)"),
+            "exists (select * from (select `comments`.*, `alias`.`id` as `laravel_through_key` \
+             from `comments` inner join `comments` as `alias` \
+             on `alias`.`parent_id` = `comments`.`id`) as `laravel_reserved_0` \
+             where `laravel_reserved_0`.`laravel_through_key` = `comments`.`parent_id`)"
+                .to_owned(),
+        ]
+    );
     Ok(())
 }

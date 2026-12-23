@@ -1,8 +1,9 @@
 //! One function per behaviour, run on every database. The first ones follow the PHP package's
 //! `tests/BelongsToThroughTest.php`, test by test.
 
-use laravel::db::{self, Values, col};
-use laravel_belongs_to_through::{belongs_to_through, through};
+use laravel::ai;
+use laravel::db::{self, Values, Vector, col, values};
+use laravel_belongs_to_through::{BelongsToThrough, belongs_to_through, through};
 
 use super::*;
 
@@ -402,7 +403,7 @@ pub async fn custom_local_keys() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Not in the PHP package: a ULID foreign key and a UUID related key, which laravel-rust 0.4 binds
+/// Not in the PHP package: a ULID foreign key and a UUID related key, which laravel-rust binds
 /// and stores in lowercase, match their rows lazily, eagerly and in `exists`.
 pub async fn uuid_and_ulid_keys() -> laravel::Result<()> {
     let tasks = Task::query().order_by(Task::id).get().await?;
@@ -431,5 +432,214 @@ pub async fn uuid_and_ulid_keys() -> laravel::Result<()> {
         .unwrap();
     assert_eq!(member, member_ids()[0].to_string());
     assert_eq!(member, member.to_lowercase());
+    Ok(())
+}
+
+/// The crate only reads: laravel-rust 0.5 repeats a statement whose connection drops, and a
+/// repeated read changes nothing.
+pub async fn relations_only_read() -> laravel::Result<()> {
+    let comments = comments().await?;
+    let queries = record_queries();
+    Comment::country().get(&comments[0]).await?;
+    Comment::country().eager_load(&comments).await?;
+    Comment::query()
+        .filter(Comment::country().exists()?)
+        .filter(!Comment::grandparent().exists()?)
+        .get()
+        .await?;
+    let recorded = take(&queries);
+    assert_eq!(recorded.len(), 4, "{recorded:#?}");
+    assert!(
+        recorded.iter().all(|sql| sql.starts_with("select ")),
+        "{recorded:#?}"
+    );
+    Ok(())
+}
+
+const WINE: &str = "Napa Valley wineries";
+const RUST: &str = "Rust web framework";
+const DIMENSIONS: usize = 8;
+
+/// Not in the PHP fixture: a topic with the embedding of its text.
+#[model]
+pub struct Topic {
+    pub id: i64,
+    pub embedding: Vector,
+}
+
+#[model]
+pub struct Section {
+    pub id: i64,
+    pub topic_id: i64,
+}
+
+#[model]
+pub struct Page {
+    pub id: i64,
+    pub section_id: i64,
+}
+
+/// Not in the PHP fixture: a note that replies to another one, with the embedding of its text.
+#[model]
+pub struct Note {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub embedding: Vector,
+}
+
+impl Page {
+    fn topic() -> BelongsToThrough<Page, Topic> {
+        belongs_to_through(Topic::query, through::<Section>())
+    }
+}
+
+impl Note {
+    /// Its existence query reads a derived table, as the related notes hide the parent's table.
+    fn grandparent() -> BelongsToThrough<Note, Note> {
+        belongs_to_through(Note::query, through::<Note>().alias("middle"))
+            .foreign_key_lookup::<Note>("parent_id")
+    }
+}
+
+/// The tables with pgvector, and the fake that embeds the texts of the searches. Page 1 is about
+/// wine and page 2 about Rust. Note 5's grandparent is about wine and note 6's about Rust.
+async fn embedded_texts() -> laravel::Result<ai::EmbeddingsFake> {
+    let connection = db::default_connection()?;
+    for sql in [
+        "create extension if not exists vector",
+        "create table topics (id bigint primary key, embedding vector(8) not null)",
+        "create table sections (id bigint primary key, topic_id bigint not null)",
+        "create table pages (id bigint primary key, section_id bigint not null)",
+        "create table notes (id bigint primary key, parent_id bigint, embedding vector(8) not null)",
+    ] {
+        connection.query(sql).unprepared().await?;
+    }
+    let embedding = |text: &str| {
+        db::vector(Vector::from(
+            ai::fake_embedding_for(text, DIMENSIONS).to_vec(),
+        ))
+    };
+    db::table("topics")
+        .insert([
+            values! { id: 21, embedding: embedding(WINE) },
+            values! { id: 22, embedding: embedding(RUST) },
+        ])
+        .await?;
+    db::table("sections")
+        .insert([
+            values! { id: 11, topic_id: 21 },
+            values! { id: 12, topic_id: 22 },
+        ])
+        .await?;
+    db::table("pages")
+        .insert([
+            values! { id: 1, section_id: 11 },
+            values! { id: 2, section_id: 12 },
+        ])
+        .await?;
+    let note = |id: i64, parent: Option<i64>, text: &str| {
+        values! { id: id, parent_id: parent, embedding: embedding(text) }
+    };
+    db::table("notes")
+        .insert([
+            note(1, None, WINE),
+            note(2, None, RUST),
+            note(3, Some(1), RUST),
+            note(4, Some(2), WINE),
+            note(5, Some(3), RUST),
+            note(6, Some(4), WINE),
+        ])
+        .await?;
+    Ok(ai::fake_embeddings().reply_with(|request| {
+        request
+            .texts()
+            .into_iter()
+            .map(|text| ai::fake_embedding_for(text, DIMENSIONS))
+            .collect::<Vec<_>>()
+    }))
+}
+
+/// laravel-rust 0.5 keeps a text given to `similar_to` or `cosine_distance` out of the SQL and its
+/// bindings until the query runs. It must reach the database from every query of a relation, in
+/// its place among the other bindings. Only PostgreSQL has vectors here, with pgvector.
+pub async fn searches_by_text() -> laravel::Result<()> {
+    if db::default_connection()?.driver() != db::Driver::Postgres {
+        return Ok(());
+    }
+    let fake = embedded_texts().await?;
+    let pages = Page::query().order_by(Page::id).get().await?;
+    let notes = Note::query().order_by(Note::id).get().await?;
+
+    for (text, topics, page, note) in [
+        (WINE, [Some(21), None], 1, 5),
+        (RUST, [None, Some(22)], 2, 6),
+    ] {
+        let topic_about = || Topic::embedding.cosine_distance(text).le(0.1);
+        let defined =
+            Page::topic().constrain(move |query| query.similar_to(Topic::embedding, text, 0.9));
+        for (index, expected) in topics.into_iter().enumerate() {
+            // Lazy, with the text after the parent's key among the bindings, and before it.
+            let found = Page::topic()
+                .query(&pages[index])?
+                .similar_to(Topic::embedding, text, 0.9)
+                .first()
+                .await?;
+            assert_eq!(found.map(|topic| topic.id), expected, "query: {text}");
+            let found = defined.get(&pages[index]).await?;
+            assert_eq!(found.map(|topic| topic.id), expected, "get: {text}");
+        }
+        // Eager, in both of its queries.
+        let loaded = Page::topic()
+            .eager_load_with(&pages, |query| {
+                query.similar_to(Topic::embedding, text, 0.9)
+            })
+            .await?;
+        assert_eq!(id_of(&loaded, |topic| topic.id), topics, "{text}");
+        let loaded = defined.eager_load(&pages).await?;
+        assert_eq!(id_of(&loaded, |topic| topic.id), topics, "{text}");
+        let grandparents = Note::grandparent()
+            .eager_load_with(&notes, |query| query.similar_to(Note::embedding, text, 0.9))
+            .await?;
+        let found: Vec<i64> = notes
+            .iter()
+            .zip(&grandparents)
+            .filter_map(|(note, grandparent)| grandparent.as_ref().map(|_| note.id))
+            .collect();
+        assert_eq!(found, [note], "{text}");
+
+        // In subqueries of the parent's query, between other bindings.
+        for condition in [
+            defined.exists()?,
+            Page::topic().exists_where(topic_about())?,
+        ] {
+            let found = Page::query()
+                .filter(Page::id.gt(0))
+                .filter(condition)
+                .filter(Page::id.lt(100))
+                .pluck(Page::id)
+                .await?;
+            assert_eq!(found, [page], "exists: {text}");
+        }
+        // In a derived table, with another text in the parent's own query.
+        let own = if text == WINE { RUST } else { WINE };
+        let found = Note::query()
+            .filter(Note::embedding.cosine_distance(own).le(0.1))
+            .filter(
+                Note::grandparent().exists_where(Note::embedding.cosine_distance(text).le(0.1))?,
+            )
+            .filter(Note::id.lt(100))
+            .pluck(Note::id)
+            .await?;
+        assert_eq!(found, [note], "derived exists: {text}");
+    }
+
+    // Building a relation's query or condition embeds nothing. The text is a new one: the
+    // framework caches the others' embeddings.
+    let unused = "Never searched";
+    let about_unused = || Topic::embedding.cosine_distance(unused).le(0.1);
+    let _ = Page::topic().exists_where(about_unused())?;
+    let _ = Page::topic().query(&pages[0])?.filter(about_unused());
+    fake.assert_generated(|request| request.contains(WINE));
+    fake.assert_not_generated(|request| request.contains(unused));
     Ok(())
 }

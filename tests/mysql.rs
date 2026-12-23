@@ -15,13 +15,22 @@ mod common;
 use common::*;
 use laravel::Application;
 
+fn url() -> String {
+    std::env::var("BELONGS_TO_THROUGH_TEST_MYSQL_URL")
+        .expect("set BELONGS_TO_THROUGH_TEST_MYSQL_URL to run the MySQL tests")
+}
+
 fn mysql() -> Application {
-    let url = std::env::var("BELONGS_TO_THROUGH_TEST_MYSQL_URL")
-        .expect("set BELONGS_TO_THROUGH_TEST_MYSQL_URL to run the MySQL tests");
-    app("mysql", &url)
+    app("mysql", &url())
 }
 
 scenario_tests!(
     #[ignore = "needs BELONGS_TO_THROUGH_TEST_MYSQL_URL"]
     app = mysql
 );
+
+#[laravel::test(app = common::lost_connection::app)]
+#[ignore = "needs BELONGS_TO_THROUGH_TEST_MYSQL_URL"]
+async fn relation_queries_survive_a_lost_connection() -> laravel::Result<()> {
+    common::lost_connection::relation_queries(&url()).await
+}
