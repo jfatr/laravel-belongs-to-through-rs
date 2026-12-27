@@ -10,18 +10,20 @@ deeper.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
-laravel-belongs-to-through-rs = "0.4"
+laravel = { package = "laravel-rust", version = "0.7", features = ["database-sqlite"] }
+laravel-belongs-to-through-rs = "0.5"
 ```
 
-Requires Rust 1.99 and laravel-rust 0.5. The dependency on laravel-rust is a caret requirement, so it
-combines with any 0.5.x application; applications on laravel-rust 0.4 stay on version 0.3 of this
+For Laravel Rust 0.5 applications, keep `laravel-belongs-to-through-rs` on the 0.4.x series.
+
+Requires Rust 1.99 and laravel-rust 0.7. The dependency on laravel-rust is a caret requirement, so it
+combines with any 0.7.x application; applications on laravel-rust 0.4 stay on version 0.3 of this
 crate, and those on laravel-rust 0.3 on version 0.2. Its `database-sqlite` feature is on by default and
 turns on laravel-rust's SQLite driver in the application too, as Cargo features add up. An application
 on PostgreSQL or MySQL turns it off and picks its driver on its own `laravel` dependency:
 
 ```toml
-laravel-belongs-to-through-rs = { version = "0.4", default-features = false }
+laravel-belongs-to-through-rs = { version = "0.5", default-features = false }
 ```
 
 ## Example
